@@ -56,12 +56,12 @@ db_status db_save(const char *path, const entrylist_t *list,
     }
 
     size_t plen = strlen(path);
-    if (plen > SIZE_MAX - 12) { free(body); return DB_ERR_NOMEM; }
+    if (plen > SIZE_MAX - 11) { free(body); return DB_ERR_NOMEM; }
 
-    char *tmp = malloc(plen + 5);
+    char *tmp = malloc(plen + 11);
     if (!tmp) { free(body); return DB_ERR_NOMEM; }
     memcpy(tmp, path, plen);
-    memcpy(tmp + plen, ".tmp.XXXXXX", 12);
+    memcpy(tmp + plen, ".tmp.XXXXXX", 11);
 
     db_status st = DB_ERR_IO;
     int fd = mkstemp(tmp);
