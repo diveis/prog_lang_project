@@ -55,14 +55,24 @@ db_status db_save(const char *path, const entrylist_t *list,
         snprintf(footer, sizeof footer, "END\n");
     }
 
+    const char suffix[] = ".tmp.XXXXXX";
     size_t plen = strlen(path);
-    if (plen > SIZE_MAX - 11) { free(body); return DB_ERR_NOMEM; }
 
-    char *tmp = malloc(plen + 11);
-    if (!tmp) { free(body); return DB_ERR_NOMEM; }
+    if (plen > SIZE_MAX - sizeof(suffix)) {
+        free(body);
+        return DB_ERR_NOMEM;
+    }
+
+    char *tmp = malloc(plen + sizeof(suffix));
+
+    if (!tmp) {
+        free(body);
+        return DB_ERR_NOMEM;
+    }
+
     memcpy(tmp, path, plen);
-    memcpy(tmp + plen, ".tmp.XXXXXX", 11);
-
+    memcpy(tmp + plen, suffix, sizeof(suffix));
+    
     db_status st = DB_ERR_IO;
     int fd = mkstemp(tmp);
     if (fd >= 0) {
