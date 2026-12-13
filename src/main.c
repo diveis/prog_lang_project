@@ -93,6 +93,14 @@ static uint8_t *read_key(const char *path, size_t *len)
     uint8_t *buf = malloc(MAX_KEY_SIZE + 1);
     if (!buf) { fclose(f); return NULL; }
     size_t n = fread(buf, 1, MAX_KEY_SIZE + 1, f);
+    if (ferror(f)) {
+        fprintf(stderr,
+                "hashwatch: cannot read key file '%s'\n",
+                path);
+        fclose(f);
+        free(buf);
+        return NULL;
+    }
     fclose(f);
     if (n == 0 || n > MAX_KEY_SIZE) {
         fprintf(stderr, "hashwatch: key file must be 1..%d bytes\n", MAX_KEY_SIZE);
@@ -131,14 +139,22 @@ static int cmd_init(const options_t *o, const uint8_t *key, size_t keylen)
     size_t nerr = 0;
     int rc = EXIT_ERROR;
     if (do_scan(o, &cur, &nerr) == 0) {
-        db_status s = db_save(o->db, &cur, key, keylen);
-        if (s == DB_OK) {
-            printf("Indexed %zu files -> %s%s\n", cur.count, o->db,
-                   key ? " (HMAC-protected)" : "");
-            if (nerr) fprintf(stderr, "hashwatch: warning: %zu item(s) could not be read\n", nerr);
-            rc = EXIT_CLEAN;
+    if (nerr != 0) {
+        fprintf(stderr,
+                "hashwatch: scan incomplete (%zu errors)\n",
+                nerr);
         } else {
-            fprintf(stderr, "hashwatch: cannot write '%s': %s\n", o->db, db_strerror(s));
+            db_status s = db_save(o->db, &cur, key, keylen);
+            if (s == DB_OK) {
+                printf("Indexed %zu files -> %s%s\n",
+                    cur.count, o->db,
+                    key ? " (HMAC-protected)" : "");
+                rc = EXIT_CLEAN;
+            } else {
+                fprintf(stderr,
+                        "hashwatch: cannot write '%s': %s\n",
+                        o->db, db_strerror(s));
+            }
         }
     }
     entrylist_free(&cur);
@@ -159,6 +175,14 @@ static int cmd_check(const options_t *o, const uint8_t *key, size_t keylen, int 
     }
     size_t nerr = 0;
     if (do_scan(o, &cur, &nerr) != 0) goto out;
+
+    if (nerr != 0) {
+    fprintf(stderr,
+            "hashwatch: scan incomplete (%zu errors)\n",
+            nerr);
+    rc = EXIT_ERROR;
+    goto out;
+    }
 
     diff_result_t r;
     diff_lists(&old, &cur, o->quiet, &r);

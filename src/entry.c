@@ -23,7 +23,14 @@ int entrylist_add(entrylist_t *l, const char *path,
                   uint64_t size, int64_t mtime)
 {
     if (l->count == l->cap) {
+        if (l->cap > SIZE_MAX / 2)
+            return -1;
+
         size_t ncap = l->cap ? l->cap * 2 : 64;
+
+        if (ncap > SIZE_MAX / sizeof(entry_t))
+            return -1;
+
         entry_t *n = realloc(l->items, ncap * sizeof *n);
         if (!n) return -1;
         l->items = n;

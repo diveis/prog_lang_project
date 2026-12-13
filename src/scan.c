@@ -36,7 +36,20 @@ static int walk(const char *root, const char *rel, const scan_skip_t *skip,
 
     int rc = 0;
     struct dirent *de;
-    while (rc == 0 && (de = readdir(d)) != NULL) {
+    while (rc == 0) {
+        errno = 0;
+        de = readdir(d);
+
+        if (de == NULL) {
+            if (errno != 0) {
+                fprintf(stderr,
+                        "hashwatch: cannot read directory '%s': %s\n",
+                        rel[0] ? rel : root,
+                        strerror(errno));
+                (*nerr)++;
+            }
+            break;
+        }
         if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
             continue;
 

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "hexutil.h"
 #include "hmac.h"
@@ -55,22 +56,34 @@ db_status db_save(const char *path, const entrylist_t *list,
     }
 
     size_t plen = strlen(path);
+    if (plen > SIZE_MAX - 12) { free(body); return DB_ERR_NOMEM; }
+
     char *tmp = malloc(plen + 5);
     if (!tmp) { free(body); return DB_ERR_NOMEM; }
     memcpy(tmp, path, plen);
-    memcpy(tmp + plen, ".tmp", 5);
+    memcpy(tmp + plen, ".tmp.XXXXXX", 12);
 
     db_status st = DB_ERR_IO;
-    FILE *f = fopen(tmp, "wb");
-    if (f) {
-        int ok = fwrite(body, 1, blen, f) == blen &&
-                 fputs(footer, f) >= 0;
-        ok = (fclose(f) == 0) && ok;
-        if (ok && chmod(tmp, 0600) == 0 && rename(tmp, path) == 0)
-            st = DB_OK;
-        else
+    int fd = mkstemp(tmp);
+    if (fd >= 0) {
+        FILE *f = fdopen(fd, "wb");
+
+        if (f) {
+            int ok = fwrite(body, 1, blen, f) == blen &&
+                    fputs(footer, f) >= 0;
+
+            ok = (fclose(f) == 0) && ok;
+
+            if (ok && rename(tmp, path) == 0)
+                st = DB_OK;
+            else
+                remove(tmp);
+        } else {
+            close(fd);
             remove(tmp);
+        }
     }
+
     free(tmp);
     free(body);
     return st;
@@ -87,6 +100,12 @@ static char *slurp(const char *path, size_t *len)
         size_t r = fread(buf + n, 1, cap - n, f);
         n += r;
         if (n < cap) break;
+        if (cap > (SIZE_MAX - 1) / 2) {
+            free(buf);
+            fclose(f);
+            return NULL;
+        }
+
         cap *= 2;
         char *nb = realloc(buf, cap + 1);
         if (!nb) { free(buf); buf = NULL; break; }
@@ -109,11 +128,15 @@ static db_status parse_line(char *line, entrylist_t *out)
         line[2 * SHA256_DIGEST_LEN] != ' ')
         return DB_ERR_FORMAT;
 
-    char *p = line + 2 * SHA256_DIGEST_LEN + 1, *end;
+   char *p = line + 2 * SHA256_DIGEST_LEN + 1, *end;
+
+    if (*p < '0' || *p > '9')
+        return DB_ERR_FORMAT;
+
     errno = 0;
     uint64_t size = strtoull(p, &end, 10);
-    if (end == p || *end != ' ' || errno) return DB_ERR_FORMAT;
     p = end + 1;
+    errno = 0;
     int64_t mtime = strtoll(p, &end, 10);
     if (end == p || *end != ' ' || errno) return DB_ERR_FORMAT;
     p = end + 1;
@@ -130,7 +153,11 @@ db_status db_load(const char *path, entrylist_t *out,
     if (!buf) return DB_ERR_IO;
 
     db_status st = DB_ERR_FORMAT;
-    if (len == 0 || buf[len - 1] != '\n') goto done;
+    if (len == 0 || buf[len - 1] != '\n')
+    goto done;
+
+    if (memchr(buf, '\0', len) != NULL)
+        goto done;
 
     /* Последняя строка - футер (MAC или END), всё до неё - тело. */
     size_t p = len - 1;
@@ -169,8 +196,20 @@ db_status db_load(const char *path, entrylist_t *out,
         }
         line = nl + 1;
     }
-    if (st == DB_OK && first) st = DB_ERR_FORMAT;
-    if (st == DB_OK) entrylist_sort(out);
+    if (st == DB_OK && (first || line != buf + body_len))
+    st = DB_ERR_FORMAT;
+
+    if (st == DB_OK) {
+        entrylist_sort(out);
+
+        for (size_t i = 1; i < out->count; i++) {
+            if (strcmp(out->items[i - 1].path,
+                    out->items[i].path) == 0) {
+                st = DB_ERR_FORMAT;
+                break;
+            }
+        }
+    }
 
 done:
     free(buf);
